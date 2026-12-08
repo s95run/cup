@@ -2,10 +2,10 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { api } from "../api";
 import LoginPanel from "../components/LoginPanel.vue";
-import { formatStageDate } from "../domain/format";
+import { formatAthleteLabel, formatStageDate, registrationCountdown } from "../domain/format";
 import { isQualified, rosterSummary, type SlotAthlete } from "../domain/roster";
 import { useSession } from "../stores/session";
-import type { AthleteHit, Location, Season, StageSummary, Team } from "../types";
+import type { AthleteHit, Location, MyTeam, Season, StageSummary, Team } from "../types";
 
 interface Slot {
   athlete: SlotAthlete | null;
@@ -15,7 +15,7 @@ interface Slot {
 
 const session = useSession();
 const locations = ref<Location[]>([]);
-const teams = ref<Team[]>([]);
+const myTeams = ref<MyTeam[]>([]);
 const stages = ref<StageSummary[]>([]);
 const teamID = ref(0);
 const stageID = ref(0);
@@ -26,10 +26,13 @@ const slots = ref<Slot[]>(emptySlots());
 const error = ref("");
 const notice = ref("");
 const registrationID = ref<number | null>(null);
+const now = ref(Date.now());
 let searchTimer = 0;
 
 const summary = computed(() => rosterSummary(slots.value.map((slot) => slot.athlete)));
 const openStages = computed(() => stages.value.filter((stage) => new Date(stage.registration_closes_at).getTime() > Date.now()));
+const captainedTeams = computed(() => myTeams.value.filter((team) => team.relation === "captain"));
+const memberTeams = computed(() => myTeams.value.filter((team) => team.relation === "member"));
 
 function emptySlots(): Slot[] {
   return Array.from({ length: 5 }, () => ({ athlete: null, query: "", hits: [] }));
@@ -57,7 +60,7 @@ function loadDraft(): boolean {
     slots.value = emptySlots();
     athletes.slice(0, 5).forEach((athlete, index) => {
       slots.value[index].athlete = athlete;
-      slots.value[index].query = athlete.name;
+      slots.value[index].query = formatAthleteLabel(athlete);
     });
     return athletes.length > 0;
   } catch {
@@ -71,6 +74,9 @@ function toSlot(hit: AthleteHit): SlotAthlete {
 }
 
 onMounted(async () => {
+  window.setInterval(() => {
+    now.value = Date.now();
+  }, 30_000);
   if (!session.loaded) await session.load();
   locations.value = await api<Location[]>("/api/v1/locations");
   if (locations.value.length && !homeEvent.value) homeEvent.value = locations.value[0].code_name;
@@ -89,13 +95,15 @@ watch(
 
 async function loadCabinet() {
   error.value = "";
-  teams.value = await api<Team[]>("/api/v1/captain/teams");
+  myTeams.value = await api<MyTeam[]>("/api/v1/me/teams");
   const seasons = await api<Season[]>("/api/v1/seasons");
   const lists = await Promise.all(seasons.map((season) => api<{ stages: StageSummary[] }>(`/api/v1/seasons/${season.year}`)));
   stages.value = lists.flatMap((list) => list.stages ?? []);
-  if (!teamID.value && teams.value.length) teamID.value = teams.value[0].id;
+  if (!teamID.value && captainedTeams.value.length) teamID.value = captainedTeams.value[0].id;
   if (!stageID.value && openStages.value.length) stageID.value = openStages.value[0].id;
-  await loadExistingRoster();
+  if (captainedTeams.value.some((team) => team.id === teamID.value)) {
+    await loadExistingRoster();
+  }
 }
 
 async function loadExistingRoster() {
@@ -120,7 +128,7 @@ async function loadExistingRoster() {
     registrationID.value = saved.registration_id;
     saved.athletes.slice(0, 5).forEach((hit, index) => {
       slots.value[index].athlete = toSlot(hit);
-      slots.value[index].query = hit.name;
+      slots.value[index].query = formatAthleteLabel(hit);
     });
   } catch {
     registrationID.value = null;
@@ -135,11 +143,11 @@ async function createTeam() {
       method: "POST",
       body: JSON.stringify({ name: teamName.value, home_event_code: homeEvent.value, club_name: clubName.value }),
     });
-    teams.value.push(team);
-    teamID.value = team.id;
     teamName.value = "";
     clubName.value = "";
     notice.value = "Команда создана";
+    await loadCabinet();
+    teamID.value = team.id;
   } catch (err) {
     error.value = err instanceof Error ? err.message : "не удалось создать команду";
   }
@@ -162,7 +170,7 @@ async function search(index: number) {
 
 function pick(index: number, hit: AthleteHit) {
   slots.value[index].athlete = toSlot(hit);
-  slots.value[index].query = hit.name;
+  slots.value[index].query = formatAthleteLabel(hit);
   slots.value[index].hits = [];
   saveDraft();
 }
@@ -187,6 +195,7 @@ async function saveRoster() {
     registrationID.value = saved.registration_id;
     notice.value = "Заявка сохранена";
     localStorage.removeItem(draftKey());
+    await loadCabinet();
   } catch (err) {
     error.value = err instanceof Error ? err.message : "заявка не сохранена";
   }
@@ -199,15 +208,49 @@ async function withdraw() {
   slots.value = emptySlots();
   localStorage.removeItem(draftKey());
   notice.value = "Заявка снята";
+  await loadCabinet();
 }
 </script>
 
 <template>
-  <h1 class="mb-4 text-3xl">Кабинет капитана</h1>
+  <h1 class="mb-4 text-3xl">Команда</h1>
   <LoginPanel v-if="!session.user" />
   <div v-else class="space-y-6">
     <p v-if="error" class="text-danger">{{ error }}</p>
     <p v-if="notice" class="text-success">{{ notice }}</p>
+
+    <section v-if="memberTeams.length" class="space-y-3">
+      <h2 class="text-lg">Вы в составе</h2>
+      <article v-for="team in memberTeams" :key="`m-${team.id}`" class="card space-y-3">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <p class="font-display text-lg">
+              <router-link :to="`/teams/${team.slug}`">{{ team.name }}</router-link>
+            </p>
+            <p class="text-sm text-ink-muted">
+              Участник · капитан {{ team.captain_name || "—" }}
+              <span v-if="team.club_name"> · {{ team.club_name }}</span>
+            </p>
+          </div>
+          <span class="badge-ok">участник</span>
+        </div>
+        <p v-if="team.next_stage" class="text-sm">
+          <router-link :to="`/stages/${team.next_stage.id}`">
+            Этап {{ team.next_stage.stage_number }} · {{ team.next_stage.event_name || team.next_stage.event_code }}
+          </router-link>
+          <span class="text-ink-muted">
+            · {{ formatStageDate(team.next_stage.stage_date) }}
+            · {{ registrationCountdown(team.next_stage.registration_closes_at, now) }}
+          </span>
+        </p>
+        <ul v-if="team.roster_preview.length" class="text-sm">
+          <li v-for="member in team.roster_preview" :key="member.athlete_id" :class="{ 'font-medium': member.is_me }">
+            {{ member.name }}<span v-if="member.is_me" class="text-ink-muted"> · вы</span>
+          </li>
+        </ul>
+        <p v-else class="text-sm text-ink-muted">Состав на ближайший этап ещё не сохранён.</p>
+      </article>
+    </section>
 
     <section class="card space-y-3">
       <h2 class="text-lg">Новая команда</h2>
@@ -223,13 +266,19 @@ async function withdraw() {
       </form>
     </section>
 
-    <section v-if="teams.length === 0" class="text-ink-muted">Сначала создайте команду.</section>
+    <section v-if="captainedTeams.length === 0 && memberTeams.length === 0" class="text-ink-muted">
+      Вас ещё не заявили в состав. Создайте свою команду или дождитесь заявки капитана.
+    </section>
+    <section v-else-if="captainedTeams.length === 0" class="text-ink-muted">
+      У вас нет своей команды — можно создать выше. Заявку на этап подаёт капитан.
+    </section>
     <section v-else class="space-y-4">
+      <h2 class="text-lg">Заявка на этап</h2>
       <div class="grid gap-3 sm:grid-cols-2">
         <label class="text-sm">
           Команда
           <select v-model.number="teamID" class="field mt-1" @change="loadExistingRoster">
-            <option v-for="team in teams" :key="team.id" :value="team.id">{{ team.name }}</option>
+            <option v-for="team in captainedTeams" :key="team.id" :value="team.id">{{ team.name }}</option>
           </select>
         </label>
         <label class="text-sm">
@@ -261,7 +310,7 @@ async function withdraw() {
           <ul v-if="slot.hits.length" class="mt-2 divide-y divide-line rounded-md border border-line">
             <li v-for="hit in slot.hits" :key="hit.id">
               <button type="button" class="w-full px-3 py-2 text-left text-sm hover:bg-surface-elevated" @click="pick(index, hit)">
-                {{ hit.name }}
+                {{ formatAthleteLabel(hit) }}
                 <span class="text-ink-muted">
                   · {{ hit.gender === "female" ? "ж" : "м" }} · забеги {{ hit.runs_count }} · волонтёрства {{ hit.volunteering_count }}
                 </span>

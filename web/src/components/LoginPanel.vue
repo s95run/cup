@@ -27,7 +27,7 @@ async function submit() {
     <a class="btn btn-brand" href="/api/v1/auth/s95/login">Войти через S95</a>
     <form v-if="session.devLogin" class="space-y-2" @submit.prevent="submit">
       <p class="text-sm text-ink-muted">
-        Локальный вход. Админ — по <code>admin_athlete_ids</code> (внутренний <code>athlete_id</code> в S95, например 1), капитан — 99.
+        Локальный вход. Админ — по <code>admin_athlete_ids</code> (внутренний <code>athlete_id</code> в S95, например 1), обычный пользователь — 99.
       </p>
       <label class="block text-sm">
         ID атлета (S95)

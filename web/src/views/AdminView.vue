@@ -59,7 +59,7 @@ async function loadStages() {
 
 async function loadStage() {
   stage.value = stageID.value ? await api<StageDetail>(`/api/v1/stages/${stageID.value}`) : null;
-  targetRegistration.value = stage.value?.teams[0]?.registration_id ?? 0;
+  targetRegistration.value = stage.value?.teams?.[0]?.registration_id ?? 0;
 }
 
 async function createSeason() {
@@ -168,7 +168,7 @@ async function removeBonus(id: number) {
       </div>
       <form class="grid gap-2 sm:grid-cols-4" @submit.prevent="addBonus">
         <select v-model.number="targetRegistration" class="field sm:col-span-2">
-          <option v-for="team in stage.teams" :key="team.registration_id" :value="team.registration_id">{{ team.name }}</option>
+          <option v-for="team in stage.teams ?? []" :key="team.registration_id" :value="team.registration_id">{{ team.name }}</option>
         </select>
         <input v-model.number="points" class="field" type="number" min="1" max="20" required />
         <select v-model="reason" class="field">
@@ -179,15 +179,15 @@ async function removeBonus(id: number) {
         <button class="btn btn-accent" type="submit">Начислить</button>
       </form>
       <ul class="space-y-2 text-sm">
-        <li v-for="team in stage.teams" :key="team.registration_id">
+        <li v-for="team in stage.teams ?? []" :key="team.registration_id">
           <span class="font-medium">{{ team.name }}</span>
           <span class="text-ink-muted"> · база {{ team.base_points }} · итого {{ team.total_points }}</span>
-          <span v-for="bonus in team.bonuses" :key="bonus.id" class="ml-2">
+          <span v-for="bonus in team.bonuses ?? []" :key="bonus.id" class="ml-2">
             +{{ bonus.points }} {{ bonus.reason }}
             <button type="button" class="text-danger" @click="removeBonus(bonus.id)">удалить</button>
           </span>
         </li>
-        <li v-if="stage.teams.length === 0" class="text-ink-muted">На этап ещё никто не заявился.</li>
+        <li v-if="!(stage.teams ?? []).length" class="text-ink-muted">На этап ещё никто не заявился.</li>
       </ul>
     </section>
   </div>

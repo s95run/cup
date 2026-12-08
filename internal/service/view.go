@@ -87,6 +87,7 @@ func (c *Cup) StageView(ctx context.Context, id int64) (StageView, error) {
 		EventCode: stage.EventCode, EventName: stage.EventName,
 		StageDate: stage.StageDate.Format("2006-01-02"), RegistrationClosesAt: stage.RegistrationClosesAt,
 		Status: stage.Status,
+		Teams:  []TeamResultView{},
 	}
 	for _, reg := range regs {
 		item := TeamResultView{

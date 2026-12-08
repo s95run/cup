@@ -95,7 +95,7 @@ func (s *Store) UserRoleByID(ctx context.Context, id int64) (string, error) {
 
 func (s *Store) EnsureUser(ctx context.Context, u User) (User, error) {
 	if u.Role == "" {
-		u.Role = "captain"
+		u.Role = "user"
 	}
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO users (s95_user_id, s95_athlete_id, name, role)
@@ -320,6 +320,120 @@ func (s *Store) TeamsByCaptain(ctx context.Context, userID int64) ([]Team, error
 		out = append(out, team)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) UserByID(ctx context.Context, id int64) (User, error) {
+	var u User
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, COALESCE(s95_user_id, 0), s95_athlete_id, name, role
+		FROM users WHERE id = $1`, id).
+		Scan(&u.ID, &u.S95UserID, &u.S95AthleteID, &u.Name, &u.Role)
+	return u, mapErr(err)
+}
+
+// TeamsForAthlete returns captained teams and teams where the athlete appears on a
+// roster in any published season. Captain relation wins if both apply.
+func (s *Store) TeamsForAthlete(ctx context.Context, userID, athleteID int64) ([]MembershipTeam, error) {
+	rows, err := s.pool.Query(ctx, `
+		WITH captained AS (
+			SELECT t.id, t.name, t.slug, t.home_event_code, t.club_name, t.captain_user_id,
+			       u.name AS captain_name, 'captain'::text AS relation
+			FROM teams t
+			JOIN users u ON u.id = t.captain_user_id
+			WHERE t.captain_user_id = $1
+		),
+		membered AS (
+			SELECT DISTINCT t.id, t.name, t.slug, t.home_event_code, t.club_name, t.captain_user_id,
+			       u.name AS captain_name, 'member'::text AS relation
+			FROM stage_roster_members m
+			JOIN stage_registrations r ON r.id = m.registration_id
+			JOIN teams t ON t.id = r.team_id
+			JOIN users u ON u.id = t.captain_user_id
+			JOIN stages s ON s.id = r.stage_id
+			JOIN seasons se ON se.id = s.season_id AND se.is_published
+			WHERE m.s95_athlete_id = $2
+			  AND t.captain_user_id <> $1
+		)
+		SELECT id, name, slug, home_event_code, club_name, captain_user_id, captain_name, relation
+		FROM captained
+		UNION ALL
+		SELECT id, name, slug, home_event_code, club_name, captain_user_id, captain_name, relation
+		FROM membered
+		ORDER BY name`, userID, athleteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MembershipTeam
+	for rows.Next() {
+		var row MembershipTeam
+		if err := rows.Scan(
+			&row.ID, &row.Name, &row.Slug, &row.HomeEventCode, &row.ClubName,
+			&row.CaptainUserID, &row.CaptainName, &row.Relation,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// NextStageForTeam picks the most relevant published-season stage for a team:
+// 1) open registration where the team is already registered,
+// 2) any open registration stage,
+// 3) soonest upcoming/registration_closed stage the team registered for,
+// 4) latest completed stage the team registered for.
+func (s *Store) NextStageForTeam(ctx context.Context, teamID int64, now time.Time) (*Stage, error) {
+	var stageID int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT s.id
+		FROM stages s
+		JOIN seasons se ON se.id = s.season_id AND se.is_published
+		LEFT JOIN stage_registrations r ON r.stage_id = s.id AND r.team_id = $1
+		ORDER BY
+		  CASE
+		    WHEN s.status = 'upcoming' AND s.registration_closes_at > $2 AND r.id IS NOT NULL THEN 0
+		    WHEN s.status = 'upcoming' AND s.registration_closes_at > $2 THEN 1
+		    WHEN r.id IS NOT NULL AND s.status IN ('upcoming', 'registration_closed') THEN 2
+		    WHEN r.id IS NOT NULL AND s.status = 'completed' THEN 3
+		    ELSE 4
+		  END,
+		  CASE WHEN s.status = 'completed' THEN s.stage_date END DESC NULLS LAST,
+		  s.stage_date ASC,
+		  s.stage_number ASC
+		LIMIT 1`, teamID, now).Scan(&stageID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, mapErr(err)
+	}
+	stage, err := s.Stage(ctx, stageID)
+	if err != nil {
+		return nil, err
+	}
+	return &stage, nil
+}
+
+// RosterMembersForTeamStage returns roster rows for a team's registration on a stage.
+func (s *Store) RosterMembersForTeamStage(ctx context.Context, stageID, teamID int64) ([]MemberRow, error) {
+	var regID int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT id FROM stage_registrations WHERE stage_id = $1 AND team_id = $2`, stageID, teamID).Scan(&regID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	all, err := s.members(ctx, stageID)
+	if err != nil {
+		return nil, err
+	}
+	var out []MemberRow
+	for _, row := range all {
+		if row.RegistrationID == regID {
+			out = append(out, row)
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) RosterForCaptain(ctx context.Context, stageID, teamID, captainID int64) (int64, []MemberRow, error) {

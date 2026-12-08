@@ -64,11 +64,11 @@ watch(() => props.id, load);
     <section v-else>
       <h2 class="mb-2 text-xl">Заявленные команды</h2>
       <ul class="space-y-2">
-        <li v-for="team in stage.teams" :key="team.registration_id" class="card">
+        <li v-for="team in stage.teams ?? []" :key="team.registration_id" class="card">
           <router-link :to="`/teams/${team.slug}`">{{ team.name }}</router-link>
-          <span class="ml-2 text-sm text-ink-muted">{{ team.members.length }} участников</span>
+          <span class="ml-2 text-sm text-ink-muted">{{ (team.members ?? []).length }} участников</span>
         </li>
-        <li v-if="stage.teams.length === 0" class="text-ink-muted">Заявок нет.</li>
+        <li v-if="!(stage.teams ?? []).length" class="text-ink-muted">Заявок нет.</li>
       </ul>
     </section>
   </template>

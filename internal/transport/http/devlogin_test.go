@@ -12,7 +12,7 @@ func TestRoleForAthleteID(t *testing.T) {
 	if got := srv.roleForAthleteID(42); got != "admin" {
 		t.Fatalf("admin id => %q", got)
 	}
-	if got := srv.roleForAthleteID(99); got != "captain" {
-		t.Fatalf("captain id => %q", got)
+	if got := srv.roleForAthleteID(99); got != "user" {
+		t.Fatalf("user id => %q", got)
 	}
 }

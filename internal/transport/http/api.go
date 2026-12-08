@@ -147,6 +147,9 @@ func (s *Server) handleSeason(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if stages == nil {
+		stages = []repository.Stage{}
+	}
 	writeJSON(w, map[string]any{"season": season, "stages": stages})
 }
 
@@ -159,6 +162,9 @@ func (s *Server) handleStandings(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeStoreErr(w, err)
 		return
+	}
+	if rows == nil {
+		rows = []service.StandingView{}
 	}
 	writeJSON(w, rows)
 }
@@ -469,13 +475,25 @@ func (s *Server) handleMyTeams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess, _ := s.session(r)
-	rows, err := s.store.TeamsByCaptain(r.Context(), sess.UserID)
+	if s.cup == nil {
+		rows, err := s.store.TeamsByCaptain(r.Context(), sess.UserID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if rows == nil {
+			rows = []repository.Team{}
+		}
+		writeJSON(w, rows)
+		return
+	}
+	rows, err := s.cup.MyTeams(r.Context(), sess.UserID, sess.AthleteID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if rows == nil {
-		rows = []repository.Team{}
+		rows = []service.MyTeamView{}
 	}
 	writeJSON(w, rows)
 }

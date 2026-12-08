@@ -51,6 +51,13 @@ type Team struct {
 	CaptainUserID int64  `json:"captain_user_id"`
 }
 
+// MembershipTeam is a team the athlete captained or was rostered onto in a published season.
+type MembershipTeam struct {
+	Team
+	CaptainName string
+	Relation    string // captain | member
+}
+
 type MemberRow struct {
 	RegistrationID   int64
 	S95AthleteID     int64

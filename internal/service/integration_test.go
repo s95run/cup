@@ -47,7 +47,7 @@ func TestProtocolKeepsBonus(t *testing.T) {
 	}
 	suffix := time.Now().UnixNano()
 	user, err := store.EnsureUser(ctx, repository.User{
-		S95AthleteID: suffix, Name: "Капитан тест", Role: "captain",
+		S95AthleteID: suffix, Name: "Капитан тест", Role: "user",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -119,6 +119,44 @@ func TestProtocolKeepsBonus(t *testing.T) {
 	if err := cup.Rescore(ctx, stage.ID); err != nil {
 		t.Fatal(err)
 	}
+
+	mine, err := cup.MyTeams(ctx, user.ID, user.S95AthleteID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mine) != 1 || mine[0].Relation != "captain" || mine[0].Name != "Интеграция" {
+		t.Fatalf("captain my teams: %+v", mine)
+	}
+	memberAthleteID := int64(101)
+	memberUser, err := store.EnsureUser(ctx, repository.User{
+		S95AthleteID: memberAthleteID, Name: "Анна ИВАНОВА", Role: "user",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, memberUser.ID)
+	})
+	asMember, err := cup.MyTeams(ctx, memberUser.ID, memberAthleteID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(asMember) != 1 || asMember[0].Relation != "member" || asMember[0].Slug != team.Slug {
+		t.Fatalf("member my teams: %+v", asMember)
+	}
+	if len(asMember[0].RosterPreview) == 0 {
+		t.Fatal("expected roster preview for member")
+	}
+	foundMe := false
+	for _, preview := range asMember[0].RosterPreview {
+		if preview.IsMe && preview.AthleteID == memberAthleteID {
+			foundMe = true
+		}
+	}
+	if !foundMe {
+		t.Fatalf("expected is_me in roster: %+v", asMember[0].RosterPreview)
+	}
+
 	view, err = cup.StageView(ctx, stage.ID)
 	if err != nil {
 		t.Fatal(err)

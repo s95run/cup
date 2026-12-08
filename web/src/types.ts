@@ -117,3 +117,31 @@ export interface Team {
   club_name: string;
   captain_user_id: number;
 }
+
+export interface MyTeamStage {
+  id: number;
+  stage_number: number;
+  event_code: string;
+  event_name: string;
+  stage_date: string;
+  registration_closes_at: string;
+  status: string;
+}
+
+export interface RosterPreviewMember {
+  athlete_id: number;
+  name: string;
+  is_me: boolean;
+}
+
+export interface MyTeam {
+  id: number;
+  name: string;
+  slug: string;
+  home_event_code: string;
+  club_name: string;
+  relation: "captain" | "member";
+  captain_name: string;
+  next_stage: MyTeamStage | null;
+  roster_preview: RosterPreviewMember[];
+}

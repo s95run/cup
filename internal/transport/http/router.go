@@ -89,7 +89,8 @@ func (s *Server) Router() http.Handler {
 
 		api.Group(func(priv chi.Router) {
 			priv.Use(s.requireAuth)
-			priv.Get("/captain/teams", s.handleMyTeams)
+			priv.Get("/me/teams", s.handleMyTeams)
+			priv.Get("/captain/teams", s.handleMyTeams) // alias
 			priv.Get("/athletes/search", s.handleAthleteSearch)
 			priv.Post("/teams", s.handleCreateTeam)
 			priv.Patch("/teams/{id}", s.handleUpdateTeam)
@@ -207,7 +208,7 @@ func (s *Server) roleForAthleteID(athleteID int64) string {
 			return "admin"
 		}
 	}
-	return "captain"
+	return "user"
 }
 
 func (s *Server) handleDevLogin(w http.ResponseWriter, r *http.Request) {
