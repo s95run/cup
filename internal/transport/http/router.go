@@ -101,6 +101,10 @@ func (s *Server) Router() http.Handler {
 
 		api.Group(func(admin chi.Router) {
 			admin.Use(s.requireAdmin)
+			admin.Get("/admin/teams", s.handleAdminListTeams)
+			admin.Post("/admin/teams", s.handleAdminCreateTeam)
+			admin.Patch("/admin/teams/{id}", s.handleAdminUpdateTeam)
+			admin.Delete("/admin/teams/{id}", s.handleAdminDeleteTeam)
 			admin.Post("/admin/seasons", s.handleCreateSeason)
 			admin.Patch("/admin/seasons/{id}", s.handleUpdateSeason)
 			admin.Post("/admin/stages", s.handleCreateStage)

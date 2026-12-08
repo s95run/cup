@@ -285,6 +285,74 @@ func (s *Store) UpdateTeam(ctx context.Context, team Team) error {
 	return nil
 }
 
+func (s *Store) ListTeams(ctx context.Context) ([]AdminTeam, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT t.id, t.name, t.slug, t.home_event_code, t.club_name, t.captain_user_id,
+		       u.name, u.s95_athlete_id
+		FROM teams t
+		JOIN users u ON u.id = t.captain_user_id
+		ORDER BY t.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AdminTeam
+	for rows.Next() {
+		var row AdminTeam
+		if err := rows.Scan(
+			&row.ID, &row.Name, &row.Slug, &row.HomeEventCode, &row.ClubName, &row.CaptainUserID,
+			&row.CaptainName, &row.CaptainAthleteID,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UserByAthleteID(ctx context.Context, athleteID int64) (User, error) {
+	var u User
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, COALESCE(s95_user_id, 0), s95_athlete_id, name, role
+		FROM users WHERE s95_athlete_id = $1`, athleteID).
+		Scan(&u.ID, &u.S95UserID, &u.S95AthleteID, &u.Name, &u.Role)
+	return u, mapErr(err)
+}
+
+// AdminUpdateTeam updates team fields without captain ownership checks. Slug is unchanged.
+func (s *Store) AdminUpdateTeam(ctx context.Context, team Team) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE teams SET name = $2, home_event_code = $3, club_name = $4, captain_user_id = $5
+		WHERE id = $1`,
+		team.ID, team.Name, team.HomeEventCode, team.ClubName, team.CaptainUserID)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) DeleteTeam(ctx context.Context, id int64) error {
+	var regs int64
+	if err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM stage_registrations WHERE team_id = $1`, id).Scan(&regs); err != nil {
+		return err
+	}
+	if regs > 0 {
+		return ErrConflict
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM teams WHERE id = $1`, id)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) TeamByID(ctx context.Context, id int64) (Team, error) {
 	var team Team
 	err := s.pool.QueryRow(ctx, `

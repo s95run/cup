@@ -1,6 +1,7 @@
 package httptransport
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -264,6 +265,134 @@ func (s *Server) handleUpdateTeam(w http.ResponseWriter, r *http.Request) {
 	err := s.store.UpdateTeam(r.Context(), repository.Team{
 		ID: id, Name: body.Name, HomeEventCode: body.HomeEventCode, ClubName: body.ClubName, CaptainUserID: sess.UserID,
 	})
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) resolveCaptain(ctx context.Context, athleteID int64, name string) (repository.User, error) {
+	if athleteID <= 0 {
+		return repository.User{}, errors.New("captain_athlete_id is required")
+	}
+	if name != "" {
+		return s.store.EnsureUser(ctx, repository.User{
+			S95AthleteID: athleteID, Name: name, Role: "user",
+		})
+	}
+	u, err := s.store.UserByAthleteID(ctx, athleteID)
+	if err != nil {
+		return repository.User{}, errors.New("captain_name is required for a new captain")
+	}
+	return u, nil
+}
+
+func (s *Server) handleAdminListTeams(w http.ResponseWriter, r *http.Request) {
+	if !s.ready(w) {
+		return
+	}
+	rows, err := s.store.ListTeams(r.Context())
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	if rows == nil {
+		rows = []repository.AdminTeam{}
+	}
+	writeJSON(w, rows)
+}
+
+func (s *Server) handleAdminCreateTeam(w http.ResponseWriter, r *http.Request) {
+	if !s.ready(w) {
+		return
+	}
+	var body struct {
+		Name             string `json:"name"`
+		HomeEventCode    string `json:"home_event_code"`
+		ClubName         string `json:"club_name"`
+		CaptainAthleteID int64  `json:"captain_athlete_id"`
+		CaptainName      string `json:"captain_name"`
+	}
+	if !decode(w, r, &body) || body.Name == "" || body.HomeEventCode == "" || body.CaptainAthleteID <= 0 {
+		http.Error(w, "name, home_event_code and captain_athlete_id are required", http.StatusBadRequest)
+		return
+	}
+	captain, err := s.resolveCaptain(r.Context(), body.CaptainAthleteID, body.CaptainName)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	team, err := s.store.CreateTeam(r.Context(), repository.Team{
+		Name: body.Name, Slug: service.Slug(body.Name), HomeEventCode: body.HomeEventCode,
+		ClubName: body.ClubName, CaptainUserID: captain.ID,
+	})
+	if errors.Is(err, repository.ErrConflict) {
+		team, err = s.store.CreateTeam(r.Context(), repository.Team{
+			Name: body.Name, Slug: service.Slug(body.Name) + "-" + strconv.FormatInt(captain.ID, 10),
+			HomeEventCode: body.HomeEventCode, ClubName: body.ClubName, CaptainUserID: captain.ID,
+		})
+	}
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	writeJSON(w, repository.AdminTeam{
+		Team: team, CaptainName: captain.Name, CaptainAthleteID: captain.S95AthleteID,
+	})
+}
+
+func (s *Server) handleAdminUpdateTeam(w http.ResponseWriter, r *http.Request) {
+	if !s.ready(w) {
+		return
+	}
+	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	existing, err := s.store.TeamByID(r.Context(), id)
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	var body struct {
+		Name             string `json:"name"`
+		HomeEventCode    string `json:"home_event_code"`
+		ClubName         string `json:"club_name"`
+		CaptainAthleteID int64  `json:"captain_athlete_id"`
+		CaptainName      string `json:"captain_name"`
+	}
+	if !decode(w, r, &body) || body.Name == "" || body.HomeEventCode == "" {
+		http.Error(w, "name and home_event_code are required", http.StatusBadRequest)
+		return
+	}
+	captainID := existing.CaptainUserID
+	if body.CaptainAthleteID > 0 {
+		captain, err := s.resolveCaptain(r.Context(), body.CaptainAthleteID, body.CaptainName)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		captainID = captain.ID
+	}
+	err = s.store.AdminUpdateTeam(r.Context(), repository.Team{
+		ID: id, Name: body.Name, HomeEventCode: body.HomeEventCode,
+		ClubName: body.ClubName, CaptainUserID: captainID,
+	})
+	if err != nil {
+		writeStoreErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAdminDeleteTeam(w http.ResponseWriter, r *http.Request) {
+	if !s.ready(w) {
+		return
+	}
+	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	err := s.store.DeleteTeam(r.Context(), id)
+	if errors.Is(err, repository.ErrConflict) {
+		http.Error(w, "нельзя удалить команду с заявками на этапы", http.StatusConflict)
+		return
+	}
 	if err != nil {
 		writeStoreErr(w, err)
 		return

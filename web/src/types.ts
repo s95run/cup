@@ -118,6 +118,11 @@ export interface Team {
   captain_user_id: number;
 }
 
+export interface AdminTeam extends Team {
+  captain_name: string;
+  captain_athlete_id: number;
+}
+
 export interface MyTeamStage {
   id: number;
   stage_number: number;

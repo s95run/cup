@@ -51,6 +51,13 @@ type Team struct {
 	CaptainUserID int64  `json:"captain_user_id"`
 }
 
+// AdminTeam is a team row enriched for the admin UI.
+type AdminTeam struct {
+	Team
+	CaptainName      string `json:"captain_name"`
+	CaptainAthleteID int64  `json:"captain_athlete_id"`
+}
+
 // MembershipTeam is a team the athlete captained or was rostered onto in a published season.
 type MembershipTeam struct {
 	Team
