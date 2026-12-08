@@ -23,6 +23,7 @@ type SSOPayload struct {
 	Name          string `json:"name"`
 	Gender        string `json:"gender"`
 	HomeEventCode string `json:"home_event_code"`
+	AvatarURL     string `json:"avatar_url"`
 	JTI           string `json:"jti"`
 	State         string `json:"state"`
 	Exp           int64  `json:"exp"`

@@ -143,7 +143,10 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	writeJSON(w, map[string]any{"user_id": sess.UserID, "athlete_id": sess.AthleteID, "role": sess.Role, "name": sess.Name})
+	writeJSON(w, map[string]any{
+		"user_id": sess.UserID, "athlete_id": sess.AthleteID, "role": sess.Role,
+		"name": sess.Name, "avatar_url": sess.AvatarURL,
+	})
 }
 
 func (s *Server) handleS95Login(w http.ResponseWriter, r *http.Request) {
@@ -196,7 +199,7 @@ func (s *Server) handleS95Callback(w http.ResponseWriter, r *http.Request) {
 		userID = user.ID
 		role = user.Role
 	}
-	s.setSession(w, userID, payload.AthleteID, role, payload.Name)
+	s.setSession(w, userID, payload.AthleteID, role, payload.Name, payload.AvatarURL)
 	http.SetCookie(w, &http.Cookie{Name: "cup_oauth_state", Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
 	http.Redirect(w, r, s.cfg.Server.PublicURL+"/", http.StatusFound)
 }
@@ -241,15 +244,19 @@ func (s *Server) handleDevLogin(w http.ResponseWriter, r *http.Request) {
 		userID = user.ID
 		role = user.Role
 	}
-	s.setSession(w, userID, body.AthleteID, role, body.Name)
+	s.setSession(w, userID, body.AthleteID, role, body.Name, "")
 	writeJSON(w, map[string]any{"status": "ok", "user_id": userID})
 }
 
-func (s *Server) setSession(w http.ResponseWriter, userID, athleteID int64, role, name string) {
-	jwtTok := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+func (s *Server) setSession(w http.ResponseWriter, userID, athleteID int64, role, name, avatarURL string) {
+	claims := jwt.MapClaims{
 		"uid": userID, "sub": athleteID, "role": role, "name": name,
 		"exp": time.Now().Add(s.cfg.Auth.JWTTTL).Unix(),
-	})
+	}
+	if avatarURL != "" {
+		claims["avatar_url"] = avatarURL
+	}
+	jwtTok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	signed, err := jwtTok.SignedString([]byte(s.cfg.Auth.JWTSecret))
 	if err != nil {
 		http.Error(w, "session error", http.StatusInternalServerError)

@@ -3,6 +3,7 @@ export interface SessionUser {
   athlete_id: number;
   role: string;
   name: string;
+  avatar_url?: string;
 }
 
 export interface Location {

@@ -23,6 +23,7 @@ type session struct {
 	AthleteID int64
 	Role      string
 	Name      string
+	AvatarURL string
 }
 
 func (s *Server) session(r *http.Request) (session, bool) {
@@ -35,6 +36,7 @@ func (s *Server) session(r *http.Request) (session, bool) {
 		AthleteID: claimInt64(claims, "sub"),
 		Role:      claimString(claims, "role"),
 		Name:      claimString(claims, "name"),
+		AvatarURL: claimString(claims, "avatar_url"),
 	}, true
 }
 

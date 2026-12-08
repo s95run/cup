@@ -6,7 +6,9 @@ const session = useSession();
 const dark = ref(document.documentElement.classList.contains("dark"));
 const menuOpen = ref(false);
 
+const FALLBACK_AVATAR = "https://s95.ru/images/person.jpg";
 const displayName = computed(() => session.user?.name?.trim() || "Профиль");
+const avatarURL = computed(() => session.user?.avatar_url?.trim() || FALLBACK_AVATAR);
 
 onMounted(() => {
   session.load().catch(() => {
@@ -33,6 +35,11 @@ function toggleTheme() {
 async function logout() {
   menuOpen.value = false;
   await session.logout();
+}
+
+function onAvatarError(event: Event) {
+  const img = event.target as HTMLImageElement | null;
+  if (img && img.src !== FALLBACK_AVATAR) img.src = FALLBACK_AVATAR;
 }
 </script>
 
@@ -65,15 +72,20 @@ async function logout() {
           <div v-else class="relative" data-user-menu>
             <button
               type="button"
-              class="inline-flex max-w-[12rem] items-center gap-1 truncate rounded-md px-2 py-1.5 text-nav-fg hover:bg-white/10"
+              class="inline-flex size-10 items-center justify-center rounded-full leading-none hover:bg-white/10"
               :aria-expanded="menuOpen"
               aria-haspopup="menu"
+              :aria-label="displayName"
               @click="menuOpen = !menuOpen"
             >
-              <span class="truncate">{{ displayName }}</span>
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4 shrink-0" aria-hidden="true">
-                <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 10.94l3.71-3.71a.75.75 0 1 1 1.06 1.06l-4.24 4.24a.75.75 0 0 1-1.06 0L5.21 8.29a.75.75 0 0 1 .02-1.08z" clip-rule="evenodd" />
-              </svg>
+              <img
+                :src="avatarURL"
+                :alt="displayName"
+                width="36"
+                height="36"
+                class="h-9 w-9 rounded-full border-2 border-line object-cover"
+                @error="onAvatarError"
+              />
             </button>
             <div
               v-if="menuOpen"
