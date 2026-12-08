@@ -1,0 +1,55 @@
+name: deploy-host
+
+# Pull CI images on the runner (GITHUB_TOKEN), ship them to the app host over SSH, recreate compose.
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag (git sha or latest)"
+        required: true
+        default: latest
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull Cup images
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.image_tag }}"
+          docker pull "ghcr.io/s95run/cup-api:${TAG}"
+          docker pull "ghcr.io/s95run/cup-web:${TAG}"
+          docker tag "ghcr.io/s95run/cup-api:${TAG}" ghcr.io/s95run/cup-api:latest
+          docker tag "ghcr.io/s95run/cup-web:${TAG}" ghcr.io/s95run/cup-web:latest
+
+      - name: Configure deploy SSH
+        env:
+          CUP_DEPLOY_SSH_KEY: ${{ secrets.CUP_DEPLOY_SSH_KEY }}
+          CUP_DEPLOY_HOST: ${{ vars.CUP_DEPLOY_HOST }}
+        run: |
+          set -euo pipefail
+          test -n "${CUP_DEPLOY_SSH_KEY:-}" || { echo "missing secret CUP_DEPLOY_SSH_KEY"; exit 1; }
+          test -n "${CUP_DEPLOY_HOST:-}" || { echo "missing var CUP_DEPLOY_HOST"; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$CUP_DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf 'Host cup-deploy\n  HostName %s\n  User deploy-cup\n  IdentityFile ~/.ssh/id_ed25519\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n' "$CUP_DEPLOY_HOST" > ~/.ssh/config
+
+      - name: Load images and recreate stack on host
+        run: |
+          set -euo pipefail
+          docker save ghcr.io/s95run/cup-api:latest ghcr.io/s95run/cup-web:latest | gzip -1 \
+            | ssh cup-deploy 'gunzip | docker load'
+          ssh cup-deploy 'sudo /usr/local/sbin/app-compose-ctl cup up -d --force-recreate --remove-orphans'
+          ssh cup-deploy 'sleep 5; curl -sf http://127.0.0.1:8080/api/v1/healthz; echo; curl -sf -o /dev/null -w "web:%{http_code}\n" http://127.0.0.1:3000/'
