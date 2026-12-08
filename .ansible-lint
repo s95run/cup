@@ -1,0 +1,3 @@
+# External platform roles are checked out into ansible/ for playbook resolution only.
+exclude_paths:
+  - ansible/
