@@ -1,0 +1,26 @@
+name: publish-images-public
+
+# One-shot helper: make Cup GHCR images pullable by the app host (no local builds).
+on:
+  workflow_dispatch:
+
+permissions:
+  packages: write
+  contents: read
+
+jobs:
+  public:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Make cup container packages public
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for pkg in cup-api cup-web; do
+            echo "visibility -> public: $pkg"
+            gh api --method PUT \
+              -H "Accept: application/vnd.github+json" \
+              "/orgs/s95run/packages/container/${pkg}/visibility" \
+              -f visibility=public
+          done
