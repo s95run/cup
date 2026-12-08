@@ -1,3 +1,7 @@
 # External platform roles are checked out into ansible/ for playbook resolution only.
 exclude_paths:
   - ansible/
+
+# haproxy_vhost role API uses vhost_* vars by design (s95run/ansible).
+skip_list:
+  - var-naming[no-role-prefix]
