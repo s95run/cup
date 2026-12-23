@@ -11,7 +11,7 @@ const displayName = computed(() => session.user?.name?.trim() || "Профиль
 const avatarURL = computed(() => session.user?.avatar_url?.trim() || FALLBACK_AVATAR);
 
 onMounted(() => {
-  session.load().catch(() => {
+  if (!session.loaded) session.load().catch(() => {
     session.loaded = true;
   });
   document.addEventListener("click", closeMenuOnOutside);
@@ -47,11 +47,12 @@ function onAvatarError(event: Event) {
   <div class="min-h-screen bg-canvas text-ink">
     <header class="border-b border-white/10 bg-nav text-nav-fg">
       <div class="page-container flex h-14 items-center justify-between gap-3">
-        <router-link to="/" class="flex items-center gap-2 font-display text-lg text-nav-fg no-underline">
-          <img src="/logo.png" alt="" width="32" height="32" class="h-8 w-8 rounded-md" />
+        <router-link to="/" class="flex items-center gap-1 sm:gap-2 font-display text-sm sm:text-lg text-nav-fg no-underline">
+          <img src="/logo.png" alt="" width="32" height="32" class="hidden min-[360px]:block h-8 w-8 rounded-md" />
           <span>Кубок С95</span>
         </router-link>
         <nav class="flex items-center gap-2 text-sm">
+          <router-link v-if="session.user" to="/team" class="text-nav-fg"><span class="hidden sm:inline">Моя команда</span><span class="sm:hidden">Команда</span></router-link>
           <button
             type="button"
             class="inline-flex h-9 w-9 items-center justify-center rounded-md text-nav-fg hover:bg-white/10"

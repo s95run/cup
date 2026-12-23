@@ -1,211 +1,228 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { api } from "../api";
-import { formatStageDate, registrationCountdown } from "../domain/format";
-import { pickFeaturedStage, stageStatusLabel } from "../domain/home";
+import { seasonState, localDay, isOpen, rememberStage } from "../domain/home";
 import { useSession } from "../stores/session";
-import type { MyTeam, Season, StageDetail, StageSummary, Standing } from "../types";
+import UpcomingStage from "../components/UpcomingStage.vue";
+import SeasonStandings from "../components/SeasonStandings.vue";
+import type { MyTeam, Season, StageSummary, StageDetail, Standing } from "../types";
 
-const tab = ref<"stages" | "standings">("stages");
-const seasons = ref<Season[]>([]);
-const year = ref<number | null>(null);
-const season = ref<Season | null>(null);
-const stages = ref<StageSummary[]>([]);
-const standings = ref<Standing[]>([]);
-const featuredDetail = ref<StageDetail | null>(null);
-const myTeams = ref<MyTeam[]>([]);
-const error = ref("");
-const now = ref(Date.now());
 const session = useSession();
+const router = useRouter();
+const seasons = ref<Season[]>([]);
+const year = ref(0);
+const stages = ref<StageSummary[]>([]);
+const standings = ref<Standing[]>();
+const details = ref<Record<number, StageDetail | null>>({});
+const teams = ref<MyTeam[]>();
+const now = ref(Date.now());
+const loading = ref(true);
+const error = ref(false);
+const standingsError = ref(false);
+const teamError = ref(false);
+const season = computed(() => seasons.value.find(s => s.year === year.value));
+const archive = computed(() => year.value < new Date(now.value).getFullYear());
+const state = computed(() => seasonState(stages.value, now.value));
+const previous = computed(() => state.value.previous);
+const next = computed(() => state.value.next);
+const ids = computed(() => teams.value?.map(t => t.id) ?? []);
+const last = computed(() => details.value[previous.value?.id]);
+const podium = computed(() => (last.value?.teams ?? []).filter(t =>
+  ids.value.includes(t.team_id) || (!t.disqualified && t.rank != null && t.rank <= 3)));
+const extra = computed(() => state.value.ordered.filter(s => s !== next.value && isOpen(s, now.value)));
+let version = 0;
+let timer = 0;
 
-const current = computed(() => seasons.value.find((item) => item.year === year.value) ?? null);
-const featured = computed(() => pickFeaturedStage(stages.value, now.value));
-const standingsTop = computed(() => standings.value.slice(0, 10));
-const personalLine = computed(() => {
-  const withStage = myTeams.value.find((team) => team.next_stage);
-  if (!withStage?.next_stage) return null;
-  if (withStage.relation === "member" && withStage.roster_preview.some((m) => m.is_me)) {
-    return {
-      text: `Вы в заявке: ${withStage.name} · этап ${withStage.next_stage.stage_number}`,
-      to: "/team",
-    };
-  }
-  if (withStage.relation === "captain") {
-    const open = new Date(withStage.next_stage.registration_closes_at).getTime() > now.value;
-    return {
-      text: open ? `Заявка открыта: ${withStage.name}` : `Ваша команда: ${withStage.name}`,
-      to: "/team",
-    };
-  }
-  return null;
-});
-
-onMounted(async () => {
-  window.setInterval(() => {
-    now.value = Date.now();
-  }, 30_000);
+async function loadTeams() {
+  const id = session.user?.user_id;
+  teams.value = undefined;
+  teamError.value = false;
+  if (!id) return;
   try {
-    if (!session.loaded) await session.load();
-    seasons.value = await api<Season[]>("/api/v1/seasons");
-    if (seasons.value.length === 0) return;
-    year.value = seasons.value[0].year;
-    await loadYear();
-    if (session.user) {
-      myTeams.value = await api<MyTeam[]>("/api/v1/me/teams").catch(() => []);
+    const data = await api<MyTeam[]>("/api/v1/me/teams");
+    if (session.user?.user_id === id) teams.value = data ?? [];
+  } catch {
+    if (session.user?.user_id === id) teamError.value = true;
+  }
+}
+watch(() => session.user?.user_id, loadTeams, { immediate: true });
+
+async function loadDetail(id: number, token: number) {
+  const result = await api<StageDetail>("/api/v1/stages/" + id).catch(() => null);
+  if (version === token) details.value[id] = result;
+}
+
+async function loadStandings(path: string, token: number) {
+  const rows = await api<Standing[]>(path + "/standings").catch(() => null);
+  if (version !== token) return;
+  standingsError.value = rows === null;
+  standings.value = rows ?? [];
+}
+
+async function loadYear(refresh = false) {
+  const token = ++version;
+  const path = "/api/v1/seasons/" + year.value;
+  error.value = false;
+  if (!refresh) {
+    loading.value = true;
+    standings.value = undefined;
+    standingsError.value = false;
+    details.value = {};
+    stages.value = [];
+  }
+  void loadStandings(path, token);
+  try {
+    const data = await api<{ stages: StageSummary[] }>(path);
+    if (token !== version) return;
+    stages.value = data.stages ?? [];
+    for (const stage of [previous.value, next.value]) {
+      if (stage && !archive.value && !state.value.finished) void loadDetail(stage.id, token);
     }
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : "не удалось загрузить сезон";
-  }
-});
-
-watch(() => session.user?.user_id, async (id) => {
-  if (!id) {
-    myTeams.value = [];
-    return;
-  }
-  myTeams.value = await api<MyTeam[]>("/api/v1/me/teams").catch(() => []);
-});
-
-async function loadYear() {
-  if (year.value == null) return;
-  error.value = "";
-  featuredDetail.value = null;
-  const payload = await api<{ season: Season; stages: StageSummary[] }>(`/api/v1/seasons/${year.value}`);
-  season.value = payload.season;
-  stages.value = payload.stages ?? [];
-  standings.value = await api<Standing[]>(`/api/v1/seasons/${year.value}/standings`);
-  const focus = pickFeaturedStage(stages.value, now.value);
-  if (focus) {
-    featuredDetail.value = await api<StageDetail>(`/api/v1/stages/${focus.id}`).catch(() => null);
+  } catch {
+    if (token === version) error.value = true;
+  } finally {
+    if (token === version) loading.value = false;
   }
 }
 
-function featuredCTA(stage: StageSummary): { label: string; to: string } | null {
-  const open = stage.status === "upcoming" && new Date(stage.registration_closes_at).getTime() > now.value;
-  if (open) return { label: "Подать заявку", to: "/team" };
-  return { label: "Открыть этап", to: `/stages/${stage.id}` };
+async function init() {
+  loading.value = true;
+  error.value = false;
+  try {
+    seasons.value = await api<Season[]>("/api/v1/seasons") ?? [];
+    if (!seasons.value.length) return;
+    const current = new Date().getFullYear();
+    year.value = seasons.value.find(s => s.year === current)?.year ?? seasons.value[0].year;
+    await loadYear();
+  } catch {
+    error.value = true;
+  } finally {
+    loading.value = false;
+  }
+}
+
+function tick() {
+  if (document.hidden || archive.value) return;
+  const before = next.value?.id;
+  now.value = Date.now();
+  if (before !== next.value?.id || state.value.pending.length ||
+      (next.value && next.value.stage_date.slice(0,10) === localDay(next.value, now.value))) void loadYear(true);
+}
+function resume() {
+  if (document.hidden || !year.value) return;
+  now.value = Date.now();
+  void loadYear(true);
+}
+onMounted(() => {
+  timer = window.setInterval(tick, 60000);
+  document.addEventListener("visibilitychange", resume);
+  void init();
+});
+onUnmounted(() => {
+  version++;
+  clearInterval(timer);
+  document.removeEventListener("visibilitychange", resume);
+});
+
+watch(() => session.loaded, ready => {
+  if (!ready) return;
+  const [id, expires] = (sessionStorage.getItem("cup-login-stage") ?? "").split(":").map(Number);
+  sessionStorage.removeItem("cup-login-stage");
+  if (session.user && Number.isSafeInteger(id) && id > 0 && expires > Date.now()) {
+    void router.replace({path: "/team", query: {stage: id}});
+  }
+}, { immediate: true });
+
+function shortDate(stage: StageSummary) {
+  return new Intl.DateTimeFormat("ru", {day:"numeric", month:"short", timeZone:"UTC"}).format(new Date(stage.stage_date));
 }
 </script>
 
 <template>
-  <section class="mb-6">
-    <h1 class="text-3xl">{{ season?.title || "Сезон Кубка С95" }}</h1>
-    <p class="text-ink-muted">Этапы, заявки команд и общий зачёт.</p>
-    <p v-if="personalLine" class="mt-2 text-sm">
-      <router-link :to="personalLine.to">{{ personalLine.text }}</router-link>
+  <div class="season">
+    <div v-if="season" class="flex flex-wrap items-center justify-between gap-2">
+      <h1 class="text-xl sm:text-2xl">Сезон
+        <select v-if="seasons.length > 1" v-model.number="year" aria-label="Год сезона" @change="loadYear()">
+          <option v-for="s in seasons" :key="s.id" class="bg-surface">{{ s.year }}</option>
+        </select>
+        <span v-else>{{ year }}</span>
+      </h1>
+      <span v-if="stages.length" class="text-sm text-ink-muted">
+        {{ state.finished ? 'Сезон завершён' : 'Прошло этапов ' + state.count + ' из ' + stages.length }}
+      </span>
+    </div>
+    <p v-if="error" role="alert">Не удалось загрузить календарь.
+      <button @click="year ? loadYear() : init()">Повторить</button>
     </p>
-  </section>
-
-  <div v-if="seasons.length > 1" class="radio-tabs mb-4" role="tablist" aria-label="Сезон">
-    <button
-      v-for="item in seasons"
-      :key="item.id"
-      type="button"
-      class="radio-tab-label"
-      :class="{ 'radio-tab-label--active': year === item.year }"
-      @click="year = item.year; loadYear()"
-    >
-      {{ item.year }}
-    </button>
-  </div>
-
-  <p v-if="error" class="mb-4 text-danger">{{ error }}</p>
-  <p v-if="seasons.length === 0 && !error" class="card text-ink-muted">Сезон ещё не опубликован.</p>
-
-  <template v-else-if="season">
-    <article v-if="featured" class="card mb-6 space-y-3">
-      <p class="text-xs uppercase tracking-wide text-ink-muted">Сейчас</p>
-      <h2 class="text-xl">
-        <router-link :to="`/stages/${featured.id}`">
-          Этап {{ featured.stage_number }} · {{ featured.event_name || featured.event_code }}
+    <p v-if="loading" role="status">Загружаем сезон…</p>
+    <p v-else-if="!error && !stages.length">{{ season ? 'Скоро опубликуем календарь' : 'Сезон ещё не опубликован' }}</p>
+    <template v-if="!loading && stages.length">
+      <div v-if="state.finished && standings?.length" class="my-7">
+        <p class="text-accent font-semibold">Победитель Кубка С95 · {{ standings[0].points }} оч.</p>
+        <h2 class="text-3xl mt-2"><router-link :to="'/teams/'+standings[0].slug">{{ standings[0].name }}</router-link></h2>
+      </div>
+      <SeasonStandings v-if="(archive || state.finished) && standings" :key="year"
+        :rows="standings" :ids="ids" :min="season!.min_stages" :finished="state.finished" />
+      <nav class="track" aria-label="Этапы сезона">
+        <router-link v-for="s in state.ordered" :key="s.id" :to="'/stages/'+s.id"
+          :class="{done:s.status==='completed', active:s.id===next?.id}">
+          {{ shortDate(s) }} <span v-if="s.status==='completed'" aria-label="Завершён">✓</span>
+          <div class="font-normal">{{ s.event_name || s.event_code }}</div>
         </router-link>
-      </h2>
-      <p class="text-sm text-ink-muted">
-        {{ formatStageDate(featured.stage_date) }} · {{ registrationCountdown(featured.registration_closes_at, now) }}
-        · {{ stageStatusLabel(featured, now) }}
-      </p>
-      <p v-if="featuredDetail" class="text-sm">
-        Заявлено команд: {{ (featuredDetail.teams ?? []).length }}
-        <span v-if="(featuredDetail.teams ?? []).some((t) => t.rank != null)" class="text-ink-muted">
-          · есть протокол
-        </span>
-      </p>
-      <div v-if="(featuredDetail?.teams ?? []).some((t) => t.rank != null)" class="text-sm">
-        <p class="mb-1 text-ink-muted">Топ этапа</p>
-        <ol class="list-decimal space-y-1 pl-5">
-          <li v-for="team in (featuredDetail?.teams ?? []).filter((t) => t.rank != null).slice(0, 5)" :key="team.registration_id">
-            <router-link :to="`/teams/${team.slug}`">{{ team.name }}</router-link>
-            <span class="text-ink-muted"> · {{ team.total_points }} оч.</span>
-          </li>
-        </ol>
-      </div>
-      <router-link
-        v-if="featuredCTA(featured)"
-        :to="featuredCTA(featured)!.to"
-        class="btn btn-accent inline-flex w-fit no-underline"
-      >
-        {{ featuredCTA(featured)!.label }}
-      </router-link>
-    </article>
-
-    <div class="radio-tabs mb-4" role="tablist">
-      <button type="button" class="radio-tab-label" :class="{ 'radio-tab-label--active': tab === 'stages' }" @click="tab = 'stages'">
-        Этапы
-      </button>
-      <button type="button" class="radio-tab-label" :class="{ 'radio-tab-label--active': tab === 'standings' }" @click="tab = 'standings'">
-        Общий зачёт
-      </button>
-    </div>
-
-    <div v-if="tab === 'stages'" class="space-y-2">
-      <article
-        v-for="stage in stages"
-        :key="stage.id"
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-line py-3"
-      >
-        <div>
-          <router-link :to="`/stages/${stage.id}`" class="font-medium no-underline hover:underline">
-            Этап {{ stage.stage_number }} · {{ stage.event_name || stage.event_code }}
+      </nav>
+      <div v-if="!archive && !state.finished" class="events">
+        <UpcomingStage v-if="next" :key="next.id" :stage="next" :detail="details[next.id]"
+          :teams="teams" :now="now" :team-error="teamError" @retry="loadTeams(); loadYear(true)" />
+        <article v-if="previous">
+          <p class="eyebrow">{{ previous.status==='completed' ? 'Итоги' : 'Ждём протокол' }} · Этап {{ previous.stage_number }}</p>
+          <h2 class="text-xl my-2">{{ previous.event_name || previous.event_code }}</h2>
+          <p class="mb-3 text-ink-muted">{{ shortDate(previous) }} <span v-if="last">· Команд в заявках {{ last.teams.length }}</span></p>
+          <button v-if="last===null" @click="loadYear(true)">Повторить загрузку результатов</button>
+          <template v-if="previous.status==='completed'">
+            <div v-for="t in podium" :key="t.team_id" class="flex gap-3 py-1" :class="{'bg-accent-subtle':ids.includes(t.team_id)}">
+              <span>{{ t.rank ?? '—' }}</span>
+              <router-link :to="'/teams/'+t.slug" class="grow">{{ t.name }}</router-link>
+              <b class="shrink-0">{{ t.disqualified ? 'Вне зачёта' : t.total_points+' оч.' }}</b>
+            </div>
+          </template>
+          <router-link class="inline-block mt-3 font-semibold" :to="'/stages/'+previous.id">
+            {{ previous.status==='completed' ? 'Протокол этапа' : 'Открыть этап' }} →
           </router-link>
-          <p class="text-sm text-ink-muted">{{ formatStageDate(stage.stage_date) }}</p>
-        </div>
-        <span class="text-sm text-ink-muted">{{ stageStatusLabel(stage, now) }}</span>
-      </article>
-      <p v-if="stages.length === 0" class="text-ink-muted">Сетка этапов пуста.</p>
-    </div>
-
-    <div v-else>
-      <p class="mb-3 text-sm text-ink-muted">
-        В зачёт попадают команды минимум с {{ current?.min_stages ?? season.min_stages }} этапами.
-        Показан топ-{{ standingsTop.length || 10 }}.
-      </p>
-      <div class="data-table-shell">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Место</th>
-              <th>Команда</th>
-              <th class="cell-num">База</th>
-              <th class="cell-num">Доп.</th>
-              <th class="cell-num">Итого</th>
-              <th class="cell-num">Этапы</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in standingsTop" :key="row.team_id">
-              <td>{{ row.place }}</td>
-              <td><router-link :to="`/teams/${row.slug}`">{{ row.name }}</router-link></td>
-              <td class="cell-num">{{ row.base_points }}</td>
-              <td class="cell-num">{{ row.bonus_points }}</td>
-              <td class="cell-num">{{ row.points }}</td>
-              <td class="cell-num">{{ row.stages }}</td>
-            </tr>
-            <tr v-if="standingsTop.length === 0">
-              <td colspan="6" class="text-ink-muted">Пока никто не набрал нужное число этапов.</td>
-            </tr>
-          </tbody>
-        </table>
+        </article>
       </div>
-    </div>
-  </template>
+      <template v-if="!archive">
+        <div v-for="s in extra" :key="s.id" class="py-2">
+          <router-link v-if="session.user" :to="'/team?stage='+s.id">
+            Открыта регистрация · {{ s.event_name || s.event_code }} · {{ shortDate(s) }} →
+          </router-link>
+          <a v-else href="/api/v1/auth/s95/login" @click="rememberStage(s.id)">
+            Зарегистрировать команду · {{ s.event_name || s.event_code }} · {{ shortDate(s) }} →
+          </a>
+        </div>
+      </template>
+    </template>
+    <button v-if="standingsError" @click="loadYear(true)">Не удалось загрузить зачёт. Повторить</button>
+    <SeasonStandings v-else-if="season && standings && !state.finished && !archive && (stages.length || standings.length)" :key="year"
+      :rows="standings" :ids="ids" :min="season.min_stages" :finished="state.finished" />
+  </div>
 </template>
+
+<style>
+.season { overflow-wrap:anywhere; }
+.season button,.season select { cursor:pointer; }
+.season button:not(.btn) { color:var(--color-link); min-height:44px; }
+.season .track { display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:5px;margin:24px 0 16px; }
+.season .track a { border-top:4px solid var(--color-line);padding:10px 0;color:var(--color-ink-muted);font-weight:600; }
+.season .track .done { border-color:var(--color-brand-fill);color:var(--color-ink); }
+.season .track .active { border-color:var(--color-accent);color:var(--color-accent); }
+.season .events { display:grid;border-block:1px solid var(--color-line);margin-bottom:20px;padding:26px 0;gap:24px; }
+.season .events article+article { border-top:1px solid var(--color-line);padding-top:22px; }
+.season .eyebrow { font-size:12px;letter-spacing:.08em;text-transform:uppercase;font-weight:600; }
+@media(min-width:700px){
+  .season .events:has(article+article) { grid-template-columns:55% 45%;gap:0; }
+  .season .events article:first-child { padding-right:32px; }
+  .season .events article+article { border:0;border-left:1px solid var(--color-line);padding:0 0 0 32px; }
+}
+@media(max-width:540px){ .season .track { font-size:12px; } }
+</style>
