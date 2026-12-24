@@ -62,7 +62,7 @@ func (c *Calendar) plan(ctx context.Context, tx pgx.Tx, req ScheduleInput, deadl
 	dates := map[int64]string{}
 	for _, s := range req.Stages {
 		if _, ok := dates[s.ID]; ok {
-			return errors.New("Повтор этапа")
+			return errors.New("повтор этапа")
 		}
 		dates[s.ID] = s.Date
 		if s.ID != 0 {

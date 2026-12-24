@@ -47,7 +47,7 @@ func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
 	if raw := chi.URLParam(r, "id"); raw != "" {
 		id, _ = strconv.ParseInt(raw, 10, 64)
 		if id <= 0 {
-			http.Error(w, "Некорректный этап", 400)
+			http.Error(w, "Некорректный этап", http.StatusBadRequest)
 			return
 		}
 	}

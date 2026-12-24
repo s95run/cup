@@ -516,7 +516,7 @@ func (s *Server) handleCreateSeason(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.store.SeasonByYear(r.Context(), body.Year); err == nil {
-		http.Error(w, "Сезон уже существует", 409)
+		http.Error(w, "Сезон уже существует", http.StatusConflict)
 		return
 	} else if !errors.Is(err, repository.ErrNotFound) {
 		writeStoreErr(w, err)

@@ -31,15 +31,15 @@ func (s *CalendarItem) move(date string, now time.Time, deadline time.Duration) 
 		return nil
 	}
 	if s.Locked {
-		return errors.New("Нельзя перенести начавшийся этап")
+		return errors.New("нельзя перенести начавшийся этап")
 	}
 	d, err := time.Parse(time.DateOnly, date)
 	if err != nil {
-		return errors.New("Некорректная дата")
+		return errors.New("некорректная дата")
 	}
 	s.Date = date
 	if s.Started(now) {
-		return errors.New("Выберите будущую дату")
+		return errors.New("выберите будущую дату")
 	}
 	s.Closes, err = RegistrationClosesAt(d, s.Timezone, 9, 0, deadline)
 	s.Status = "upcoming"
@@ -51,13 +51,13 @@ func (s *CalendarItem) move(date string, now time.Time, deadline time.Duration) 
 
 func PlanCalendar(items []CalendarItem, dates map[int64]string, now time.Time, deadline time.Duration) ([]CalendarItem, error) {
 	if len(dates) != len(items) {
-		return nil, errors.New("Укажите все этапы сезона")
+		return nil, errors.New("укажите все этапы сезона")
 	}
 	out := append([]CalendarItem{}, items...)
 	for i, s := range out {
 		date, ok := dates[s.ID]
 		if !ok {
-			return nil, errors.New("Этап не найден в сезоне")
+			return nil, errors.New("этап не найден в сезоне")
 		}
 		out[i].Locked = s.ID != 0 && (s.Locked || s.Started(now))
 		if err := out[i].move(date, now, deadline); err != nil {
@@ -67,10 +67,10 @@ func PlanCalendar(items []CalendarItem, dates map[int64]string, now time.Time, d
 	sort.Slice(out, func(i, j int) bool { return out[i].Date < out[j].Date })
 	for i, s := range out {
 		if i > 0 && out[i-1].Date == s.Date {
-			return nil, errors.New("Даты этапов совпадают")
+			return nil, errors.New("даты этапов совпадают")
 		}
 		if s.Locked && s.Number != i+1 {
-			return nil, errors.New("Нельзя изменить номер прошедшего этапа")
+			return nil, errors.New("нельзя изменить номер прошедшего этапа")
 		}
 		out[i].Number = i + 1
 	}
