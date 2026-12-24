@@ -90,10 +90,13 @@ func TestProtocolKeepsBonus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mock := cup.S95.(*s95client.Mock)
+	athletes, err := cup.S95.SearchAthletes(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	members := make([]s95client.AthleteSearchHit, 0, 5)
 	for _, id := range []int64{101, 102, 103, 104, 105} {
-		for _, athlete := range mock.Athletes {
+		for _, athlete := range athletes {
 			if athlete.ID == id {
 				members = append(members, athlete)
 				break
