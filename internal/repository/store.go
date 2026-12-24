@@ -176,8 +176,9 @@ func scanSeasons(rows pgx.Rows) ([]Season, error) {
 
 func (s *Store) CreateStage(ctx context.Context, stage Stage) (Stage, error) {
 	err := s.pool.QueryRow(ctx, `
+		WITH bumped AS (UPDATE seasons SET schedule_version=schedule_version+1 WHERE id=$1 RETURNING id)
 		INSERT INTO stages (season_id, stage_number, event_code, stage_date, registration_closes_at, status)
-		VALUES ($1, $2, $3, $4, $5, 'upcoming')
+		SELECT id,$2,$3,$4,$5,'upcoming' FROM bumped
 		RETURNING id`,
 		stage.SeasonID, stage.StageNumber, stage.EventCode, stage.StageDate, stage.RegistrationClosesAt).
 		Scan(&stage.ID)
@@ -539,7 +540,8 @@ func (s *Store) SaveRoster(ctx context.Context, stageID, teamID, captainID int64
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var closes time.Time
-	if err := tx.QueryRow(ctx, `SELECT registration_closes_at FROM stages WHERE id = $1 FOR UPDATE`, stageID).Scan(&closes); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT registration_closes_at FROM stages WHERE id = $1
+ AND season_id IN (SELECT id FROM seasons WHERE is_published) FOR UPDATE`, stageID).Scan(&closes); err != nil {
 		return 0, mapErr(err)
 	}
 	if now.After(closes) {
@@ -758,12 +760,19 @@ type SavedResult struct {
 	TotalPoints        int
 }
 
-func (s *Store) SaveProtocol(ctx context.Context, stageID, activityID int64, updatedAt time.Time, rows []SavedResult) error {
+func (s *Store) SaveProtocol(ctx context.Context, stageID, activityID int64, updatedAt, expectedDate time.Time, rows []SavedResult) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	var current time.Time
+	if err := tx.QueryRow(ctx, "SELECT stage_date FROM stages WHERE id=$1 FOR UPDATE", stageID).Scan(&current); err != nil {
+		return mapErr(err)
+	}
+	if current.Format(time.DateOnly) != expectedDate.Format(time.DateOnly) {
+		return ErrConflict
+	}
 	seenReg := map[int64]struct{}{}
 	for _, row := range rows {
 		if _, err := tx.Exec(ctx, `
@@ -816,6 +825,7 @@ func (s *Store) TeamHistory(ctx context.Context, teamID int64) ([]Stage, []Resul
 		JOIN stages s ON s.id = r.stage_id
 		JOIN locations_cache l ON l.code_name = s.event_code
 		LEFT JOIN stage_team_results res ON res.registration_id = r.id
+		JOIN seasons published ON published.id=s.season_id AND published.is_published
 		WHERE r.team_id = $1
 		ORDER BY s.stage_date`, teamID)
 	if err != nil {

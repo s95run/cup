@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -19,13 +21,26 @@ func testPool(t *testing.T) *pgxpool.Pool {
 		Host: "localhost", Port: 5433, DBName: "cup_dev", User: "cup_app",
 		Password: "cup_app_dev", SSLMode: "disable", Schema: "cup",
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	if port := os.Getenv("CUP_DB_PORT"); os.Getenv("GITHUB_ACTIONS") == "true" && port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Port = n
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	pool, err := repository.NewPool(ctx, cfg)
 	if err != nil {
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Fatal(err)
+		}
 		t.Skip(err)
 	}
 	if err := pool.Ping(ctx); err != nil {
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Fatal(err)
+		}
 		t.Skip(err)
 	}
 	if err := repository.RunMigrations(ctx, cfg, "../../migrations"); err != nil {
@@ -75,10 +90,13 @@ func TestProtocolKeepsBonus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mock := cup.S95.(*s95client.Mock)
+	athletes, err := cup.S95.SearchAthletes(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	members := make([]s95client.AthleteSearchHit, 0, 5)
 	for _, id := range []int64{101, 102, 103, 104, 105} {
-		for _, athlete := range mock.Athletes {
+		for _, athlete := range athletes {
 			if athlete.ID == id {
 				members = append(members, athlete)
 				break

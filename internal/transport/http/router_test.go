@@ -36,3 +36,14 @@ func TestCSRFBlocksMutation(t *testing.T) {
 		t.Fatalf("status %d body %s", rr.Code, rr.Body.String())
 	}
 }
+
+func TestAdminViewsRequireSession(t *testing.T) {
+	router := NewServer(&config.Config{}, Deps{}).Router()
+	for _, path := range []string{"seasons/1/schedule", "stages/1/registrations", "stages/1/protocol", "teams?page=1"} {
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/admin/"+path, nil))
+		if rr.Code != 401 {
+			t.Errorf("%s returned %d", path, rr.Code)
+		}
+	}
+}
