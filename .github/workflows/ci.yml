@@ -80,7 +80,8 @@ jobs:
       - name: Init cup schema
         run: |
           PGPASSWORD=postgres psql -h localhost -U postgres -d cup_dev -f deploy/postgres-init/01-cup-schema.sql
-      - run: go test -race ./...
+      # Both integration suites migrate the same test schema.
+      - run: go test -race -p 1 ./...
         env:
           CUP_DB_HOST: localhost
           CUP_DB_PORT: 5432

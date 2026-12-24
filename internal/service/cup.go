@@ -127,7 +127,7 @@ func (c *Cup) CreateStage(ctx context.Context, seasonID int64, number int, event
 }
 
 func (c *Cup) Recalculate(ctx context.Context, stageID int64, protocol s95client.ProtocolResponse) error {
-	return c.applyProtocol(ctx, stageID, protocol, false)
+	return c.applyProtocol(ctx, stageID, protocol, false, time.Time{})
 }
 
 // Rescore reapplies the stored finish times after a bonus change and keeps manual awards.
@@ -156,16 +156,19 @@ func (c *Cup) Rescore(ctx context.Context, stageID int64) error {
 			AthleteID: member.S95AthleteID, Position: pos, TotalTimeSec: *member.FinishTimeSec,
 		})
 	}
-	return c.applyProtocol(ctx, stageID, protocol, true)
+	return c.applyProtocol(ctx, stageID, protocol, true, stage.StageDate)
 }
 
-func (c *Cup) applyProtocol(ctx context.Context, stageID int64, protocol s95client.ProtocolResponse, force bool) error {
+func (c *Cup) applyProtocol(ctx context.Context, stageID int64, protocol s95client.ProtocolResponse, force bool, expected time.Time) error {
 	if !protocol.Published {
 		return nil
 	}
 	stage, err := c.Store.Stage(ctx, stageID)
 	if err != nil {
 		return err
+	}
+	if !expected.IsZero() && !expected.Equal(stage.StageDate) {
+		return repository.ErrConflict
 	}
 	if !force && stage.ActivityUpdatedAt != nil && !protocol.UpdatedAt.After(*stage.ActivityUpdatedAt) {
 		return nil
@@ -236,7 +239,7 @@ func (c *Cup) applyProtocol(ctx context.Context, stageID int64, protocol s95clie
 			saved = append(saved, row)
 		}
 	}
-	return c.Store.SaveProtocol(ctx, stageID, protocol.ActivityID, protocol.UpdatedAt, saved)
+	return c.Store.SaveProtocol(ctx, stageID, protocol.ActivityID, protocol.UpdatedAt, stage.StageDate, saved)
 }
 
 func (c *Cup) SyncStage(ctx context.Context, stageID int64) error {
@@ -251,7 +254,7 @@ func (c *Cup) SyncStage(ctx context.Context, stageID int64) error {
 		}
 		return err
 	}
-	return c.applyProtocol(ctx, stageID, *protocol, false)
+	return c.applyProtocol(ctx, stageID, *protocol, false, stage.StageDate)
 }
 
 func (c *Cup) SyncDueProtocols(ctx context.Context) error {

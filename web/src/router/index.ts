@@ -3,7 +3,7 @@ import HomeView from "../views/HomeView.vue";
 import StageView from "../views/StageView.vue";
 import TeamView from "../views/TeamView.vue";
 import TeamHubView from "../views/TeamHubView.vue";
-import AdminView from "../views/AdminView.vue";
+
 
 const router = createRouter({
   history: createWebHistory(),
@@ -13,7 +13,17 @@ const router = createRouter({
     { path: "/teams/:slug", name: "team-public", component: TeamView, props: true },
     { path: "/team", name: "team", component: TeamHubView },
     { path: "/captain", redirect: "/team" },
-    { path: "/admin", name: "admin", component: AdminView },
+    {
+      path: "/admin", component: () => import("../views/admin/Layout.vue"),
+      children: [
+        { path: "", name: "admin", redirect: "/admin/calendar" },
+        { path: "calendar", component: () => import("../views/admin/Calendar.vue") },
+        { path: "registrations", component: () => import("../views/admin/StageList.vue") },
+        { path: "protocols", component: () => import("../views/admin/StageList.vue") },
+        { path: "teams", component: () => import("../views/admin/Teams.vue") },
+        { path: "seasons", component: () => import("../views/admin/Seasons.vue") },
+      ],
+    },
   ],
 });
 

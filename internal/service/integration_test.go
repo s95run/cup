@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -19,13 +21,26 @@ func testPool(t *testing.T) *pgxpool.Pool {
 		Host: "localhost", Port: 5433, DBName: "cup_dev", User: "cup_app",
 		Password: "cup_app_dev", SSLMode: "disable", Schema: "cup",
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	if port := os.Getenv("CUP_DB_PORT"); os.Getenv("GITHUB_ACTIONS") == "true" && port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Port = n
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	pool, err := repository.NewPool(ctx, cfg)
 	if err != nil {
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Fatal(err)
+		}
 		t.Skip(err)
 	}
 	if err := pool.Ping(ctx); err != nil {
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Fatal(err)
+		}
 		t.Skip(err)
 	}
 	if err := repository.RunMigrations(ctx, cfg, "../../migrations"); err != nil {

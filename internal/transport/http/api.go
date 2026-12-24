@@ -145,6 +145,10 @@ func (s *Server) handleSeason(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
+	if !season.Published {
+		http.NotFound(w, r)
+		return
+	}
 	stages, err := s.store.ListStages(r.Context(), season.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -161,6 +165,11 @@ func (s *Server) handleStandings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	year, _ := strconv.Atoi(chi.URLParam(r, "year"))
+	season, err := s.store.SeasonByYear(r.Context(), year)
+	if err != nil || !season.Published {
+		http.NotFound(w, r)
+		return
+	}
 	rows, err := s.cup.Standings(r.Context(), year)
 	if err != nil {
 		writeStoreErr(w, err)
@@ -177,6 +186,9 @@ func (s *Server) handleStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if !s.stageVisible(w, r, id) {
+		return
+	}
 	view, err := s.cup.StageView(r.Context(), id)
 	if err != nil {
 		writeStoreErr(w, err)
@@ -294,6 +306,10 @@ func (s *Server) handleAdminListTeams(w http.ResponseWriter, r *http.Request) {
 	if !s.ready(w) {
 		return
 	}
+	if r.URL.Query().Has("page") {
+		s.handlePage(w, r)
+		return
+	}
 	rows, err := s.store.ListTeams(r.Context())
 	if err != nil {
 		writeStoreErr(w, err)
@@ -408,6 +424,9 @@ func (s *Server) handleGetRegistration(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, _ := s.session(r)
 	stageID, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if !s.stageVisible(w, r, stageID) {
+		return
+	}
 	teamID, _ := strconv.ParseInt(r.URL.Query().Get("team_id"), 10, 64)
 	regID, members, err := s.cup.CaptainRegistrationRoster(r.Context(), stageID, teamID, sess.UserID)
 	if err != nil {
@@ -431,6 +450,9 @@ func (s *Server) handlePutRegistration(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, _ := s.session(r)
 	stageID, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if !s.stageVisible(w, r, stageID) {
+		return
+	}
 	var body struct {
 		TeamID   int64                   `json:"team_id"`
 		Athletes []service.SignedAthlete `json:"athletes"`
@@ -473,6 +495,9 @@ func (s *Server) handleDeleteRegistration(w http.ResponseWriter, r *http.Request
 	}
 	sess, _ := s.session(r)
 	stageID, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if !s.stageVisible(w, r, stageID) {
+		return
+	}
 	teamID, _ := strconv.ParseInt(r.URL.Query().Get("team_id"), 10, 64)
 	err := s.store.DeleteRoster(r.Context(), stageID, teamID, sess.UserID, time.Now())
 	if err != nil {
@@ -488,6 +513,13 @@ func (s *Server) handleCreateSeason(w http.ResponseWriter, r *http.Request) {
 	}
 	var body repository.Season
 	if !decode(w, r, &body) {
+		return
+	}
+	if _, err := s.store.SeasonByYear(r.Context(), body.Year); err == nil {
+		http.Error(w, "Сезон уже существует", 409)
+		return
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		writeStoreErr(w, err)
 		return
 	}
 	season, err := s.store.CreateSeason(r.Context(), body)
